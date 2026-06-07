@@ -1,0 +1,54 @@
+name: Build OIDC Plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "build.sh"
+      - ".github/workflows/build.yml"
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+env:
+  CS_SUITE: noble
+  CS_VERSION: "4.22"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Select JDK 17
+        run: echo "JAVA_HOME=${JAVA_HOME_17_X64}" >> "${GITHUB_ENV}"
+
+      - name: Build plugin jar
+        run: ./build.sh
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSET="dist/cloudstack-oidc-plugin.jar"
+          TAG="latest"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "${TAG}"
+          git push -f origin "${TAG}"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSET}" --clobber
+          else
+            gh release create "${TAG}" "${ASSET}" \
+              --title "Latest build" \
+              --notes "Built from $(git rev-parse --short HEAD) against CloudStack ${CS_VERSION} (${CS_SUITE})"
+          fi
