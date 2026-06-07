@@ -39,17 +39,19 @@ jobs:
         run: |
           set -euo pipefail
           ASSET="dist/cloudstack-oidc-plugin.jar"
-          TAG="latest"
+          SHA="$(git rev-parse --short HEAD)"
+          TAG="build-${SHA}"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -f "${TAG}"
-          git push -f origin "${TAG}"
-
+          # Each build gets its own immutable tag (created once, never moved),
+          # so clones/submodules that have already fetched a previous tag never
+          # see a "would clobber existing tag" rejection. Consumers that want
+          # the newest build use GitHub's stable releases/latest/download URL,
+          # which follows the --latest flag below rather than a tag name.
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${ASSET}" --clobber
           else
             gh release create "${TAG}" "${ASSET}" \
-              --title "Latest build" \
-              --notes "Built from $(git rev-parse --short HEAD) against CloudStack ${CS_VERSION} (${CS_SUITE})"
+              --title "Build ${SHA}" \
+              --notes "Built from ${SHA} against CloudStack ${CS_VERSION} (${CS_SUITE})" \
+              --latest
           fi
