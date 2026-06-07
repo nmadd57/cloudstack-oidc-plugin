@@ -2,7 +2,7 @@ name: Build OIDC Plugin
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths:
       - "src/**"
       - "build.sh"
