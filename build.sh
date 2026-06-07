@@ -9,7 +9,7 @@ set -euo pipefail
 
 CS_SUITE="${CS_SUITE:-noble}"
 CS_VERSION="${CS_VERSION:-4.22}"
-REPO_BASE="http://download.cloudstack.org/ubuntu/dists/${CS_SUITE}/${CS_VERSION}/pool"
+REPO_BASE="https://download.cloudstack.org/ubuntu/dists/${CS_SUITE}/${CS_VERSION}/pool"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORK_DIR="$(mktemp -d)"

@@ -2,6 +2,7 @@ package io.github.nmadd57.cloudstack.oauth2.oidc;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -46,7 +47,11 @@ public class OidcOAuth2Provider extends AdapterBase implements UserOAuth2Authent
     private volatile String tokenEndpoint;
     private volatile String userInfoEndpoint;
 
-    private String accessToken;
+    // This bean is a process-wide singleton shared by every concurrent login,
+    // so the token from one user's exchange must never be visible to another's
+    // getUserEmailAddress() call. ThreadLocal confines it to the single request
+    // thread that runs the whole verifyCodeAndFetchEmail()/verifyUser() chain.
+    private final ThreadLocal<String> accessToken = new ThreadLocal<>();
 
     @Override
     public String getName() {
@@ -88,17 +93,22 @@ public class OidcOAuth2Provider extends AdapterBase implements UserOAuth2Authent
             throw new CloudRuntimeException("No OIDC provider has been registered with CloudStack");
         }
 
-        accessToken = exchangeCodeForToken(providerVO, secretCode);
-        return getUserEmailAddress();
+        try {
+            accessToken.set(exchangeCodeForToken(providerVO, secretCode));
+            return getUserEmailAddress();
+        } finally {
+            accessToken.remove();
+        }
     }
 
     @Override
     public String getUserEmailAddress() throws CloudRuntimeException {
-        if (StringUtils.isEmpty(accessToken)) {
+        String token = accessToken.get();
+        if (StringUtils.isEmpty(token)) {
             throw new CloudRuntimeException("No access token available; the OAuth2 code exchange must run first");
         }
 
-        JsonNode userInfo = httpGetJson(resolveUserInfoEndpoint(), accessToken);
+        JsonNode userInfo = httpGetJson(resolveUserInfoEndpoint(), token);
         JsonNode emailNode = userInfo.get(EMAIL_CLAIM);
         if (emailNode == null || emailNode.isNull() || StringUtils.isEmpty(emailNode.asText())) {
             throw new CloudRuntimeException("The OIDC provider's userinfo response did not include an email claim");
@@ -136,6 +146,16 @@ public class OidcOAuth2Provider extends AdapterBase implements UserOAuth2Authent
         String issuer = getIssuerUrl();
         JsonNode discoveryDocument = httpGetJson(issuer + DISCOVERY_PATH, null);
 
+        // OpenID Connect Discovery 1.0 section 4.3 requires that the "issuer"
+        // in the document be identical to the URL used to fetch it - this is
+        // what stops a different (or compromised) issuer from supplying its
+        // own endpoints under our configured identity.
+        JsonNode issuerNode = discoveryDocument.get("issuer");
+        if (issuerNode == null || !issuer.equals(stripTrailingSlash(issuerNode.asText()))) {
+            throw new CloudRuntimeException("The OIDC discovery document at " + issuer + DISCOVERY_PATH
+                    + " declares an issuer that does not match " + ISSUER_URL_ENV_VAR);
+        }
+
         JsonNode tokenEndpointNode = discoveryDocument.get("token_endpoint");
         JsonNode userInfoEndpointNode = discoveryDocument.get("userinfo_endpoint");
         if (tokenEndpointNode == null || userInfoEndpointNode == null) {
@@ -163,7 +183,11 @@ public class OidcOAuth2Provider extends AdapterBase implements UserOAuth2Authent
             throw new CloudRuntimeException(ISSUER_URL_ENV_VAR + " is not set; the OIDC issuer URL must be configured");
         }
 
-        return issuer.replaceAll("/+$", "");
+        return stripTrailingSlash(issuer);
+    }
+
+    private static String stripTrailingSlash(String url) {
+        return url == null ? null : url.replaceAll("/+$", "");
     }
 
     private JsonNode httpGetJson(String url, String bearerToken) {
@@ -205,9 +229,13 @@ public class OidcOAuth2Provider extends AdapterBase implements UserOAuth2Authent
         int responseCode = connection.getResponseCode();
         boolean ok = responseCode >= 200 && responseCode < 300;
 
+        InputStream stream = ok ? connection.getInputStream() : connection.getErrorStream();
+        if (stream == null) {
+            throw new CloudRuntimeException("OIDC endpoint " + url + " returned HTTP " + responseCode + " with no response body");
+        }
+
         StringBuilder body = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                ok ? connection.getInputStream() : connection.getErrorStream(), StandardCharsets.UTF_8))) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 body.append(line);
