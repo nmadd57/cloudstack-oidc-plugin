@@ -2,10 +2,17 @@
 <beans xmlns="http://www.springframework.org/schema/beans"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:schemaLocation="http://www.springframework.org/schema/beans
-                           http://www.springframework.org/schema/beans/spring-beans.xsd"
-       default-lazy-init="true">
+                           http://www.springframework.org/schema/beans/spring-beans.xsd">
 
-    <bean id="oidcOAuth2Provider" class="io.github.nmadd57.cloudstack.oauth2.oidc.OidcOAuth2Provider">
+    <!--
+      Must be eagerly instantiated (no lazy-init): OAuth2AuthManagerImpl captures
+      userOAuth2AuthenticatorsRegistry.registered via a one-shot SpEL expression
+      at ITS OWN bean-creation time. A lazily-initialized provider bean is created
+      only on first lookup - too late to have self-registered into that registry,
+      so it would never appear in the manager's provider map (the bundled
+      Google/Github providers are eager for the same reason).
+    -->
+    <bean id="oidcOAuth2Provider" class="io.github.nmadd57.cloudstack.oauth2.oidc.OidcOAuth2Provider" lazy-init="false">
         <property name="name" value="oidc" />
     </bean>
 
